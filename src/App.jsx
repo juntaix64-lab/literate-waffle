@@ -1,20 +1,10 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import Gallery from "./Gallery";
 import Upload from "./Upload";
 import "./App.css";
 
 function App() {
   const [page, setPage] = useState("gallery");
-
-  // Cloudinary Upload Widget script を先読み
-  useEffect(() => {
-    if (document.getElementById("cloudinary-widget-script")) return;
-    const script = document.createElement("script");
-    script.id = "cloudinary-widget-script";
-    script.src = "https://upload-widget.cloudinary.com/global/all.js";
-    script.async = true;
-    document.body.appendChild(script);
-  }, []);
 
   return (
     <div className="app">
@@ -31,7 +21,7 @@ function App() {
             className={page === "upload" ? "active" : ""}
             onClick={() => setPage("upload")}
           >
-            アップロード
+            写真を追加するには
           </button>
         </nav>
       </header>
