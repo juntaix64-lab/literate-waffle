@@ -4,15 +4,41 @@
 }
 
 .app-header {
-  padding: 24px 20px;
+  padding: 20px 24px;
   background: #fff;
   border-bottom: 1px solid #e0e0e0;
-  text-align: center;
+  display: flex;
+  align-items: center;
+  gap: 24px;
 }
 
 .app-header h1 {
-  margin: 0;
-  font-size: 1.8rem;
-  font-weight: 600;
+  font-size: 1.4rem;
+  color: #111;
+}
+
+.app-nav {
+  display: flex;
+  gap: 4px;
+}
+
+.app-nav button {
+  background: none;
+  border: none;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 0.9rem;
+  cursor: pointer;
+  color: #666;
+  transition: background 0.15s, color 0.15s;
+}
+
+.app-nav button:hover {
+  background: #f0f0f0;
   color: #222;
+}
+
+.app-nav button.active {
+  background: #2563eb;
+  color: #fff;
 }
