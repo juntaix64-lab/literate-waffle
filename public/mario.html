@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ドットマリオ</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+  background: #000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  font-family: 'Courier New', monospace;
+  color: #fff;
+  user-select: none;
+  overflow: hidden;
+}
+#hud {
+  display: flex;
+  gap: 40px;
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: bold;
+  letter-spacing: 2px;
+}
+.hud-item { text-align: center; }
+.hud-label { font-size: 11px; color: #aaa; display: block; margin-bottom: 2px; }
+canvas { display: block; image-rendering: pixelated; border: 3px solid #333; }
+#controls { margin-top: 8px; font-size: 12px; color: #555; letter-spacing: 1px; }
+#overlay {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,0.88);
+  display: flex; flex-direction: column;
+  align-items: center; justify-content: center;
+  z-index: 10;
+}
+#overlay h1 { font-size: 48px; color: #e52; letter-spacing: 6px; text-shadow: 4px 4px #800; margin-bottom: 12px; }
+#overlay .sub { font-size: 14px; color: #aaa; margin: 4px 0; }
+#overlay .final-score { font-size: 32px; color: #fc0; margin: 16px 0; font-weight: bold; }
+#overlay button {
+  margin-top: 24px; padding: 14px 40px;
+  font-size: 20px; font-family: 'Courier New', monospace;
+  font-weight: bold; background: #e52; color: #fff;
+  border: none; cursor: pointer; letter-spacing: 2px;
+  transition: transform 0.1s, background 0.1s;
+}
+#overlay button:hover { background: #f74; transform: scale(1.05); }
+</style>
+</head>
+<body>
+
+<div id="hud">
+  <div class="hud-item"><span class="hud-label">SCORE</span><span id="hScore">000000</span></div>
+  <div class="hud-item"><span class="hud-label">COINS</span><span id="hCoins">00</span></div>
+  <div class="hud-item"><span class="hud-label">LIVES</span><span id="hLives">3</span></div>
+</div>
+<canvas id="c" width="800" height="450"></canvas>
+<div id="controls">← → 移動 &nbsp;|&nbsp; スペース / ↑ ジャンプ</div>
+
+<div id="overlay">
+  <h1>MARIO</h1>
+  <div class="sub">ドットマリオ ジャンプアクション</div>
+  <div class="sub" style="margin-top:16px; color:#ccc;">← → で移動、スペースでジャンプ</div>
+  <div class="sub">クリボーは上から踏もう！　？ブロックを下から叩こう！</div>
+  <div class="final-score" id="finalScore" style="display:none"></div>
+  <button id="startBtn">スタート！</button>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = canvas.width;
+const H = canvas.height;
+const T = 32; // tile size in pixels
+
+// ===== STATE =====
+let G = null; // global game state, null until started
+let keys = {};
+let phase = 'title'; // title | playing | dead | gameover
+
+// ===== INPUT =====
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ===== LEVEL DEFINITION =====
+// Grid: col, row from bottom. Row 0 = bottom of screen
+function makeLevel() {
+  const tiles = [];
+  const LW = 52; // level width in tiles
+
+  // Ground (two rows tall), with a gap at col 20-22
+  for (let c = 0; c < LW; c++) {
+    if (c >= 20 && c <= 22) continue;
+    tiles.push({ x: c * T, y: H - T,     w: T, h: T, kind: 'ground' });
+    tiles.push({ x: c * T, y: H - T * 2, w: T, h: T, kind: 'ground' });
+  }
+
+  // Floating platforms
+  const plats = [
+    [5,4],[6,4],
+    [9,5],[10,5],[11,5],
+    [13,4],[14,4],
+    [17,5],[18,5],
+    [23,4],[24,4],[25,4],
+    [28,5],[29,5],
+    [32,4],[33,4],
+    [36,5],[37,5],[38,5],
+    [41,4],[42,4],
+    [45,5],[46,5],
+    [49,4],[50,4],
+  ];
+  for (const [c, r] of plats) {
+    tiles.push({ x: c * T, y: H - r * T, w: T, h: T, kind: 'brick' });
+  }
+
+  return tiles;
+}
+
+function makeQBlocks() {
+  return [
+    { col: 10, row: 6, reward: 'coin' },
+    { col: 14, row: 6, reward: 'coin' },
+    { col: 24, row: 6, reward: 'coin' },
+    { col: 33, row: 6, reward: 'coin' },
+    { col: 37, row: 6, reward: 'coin' },
+    { col: 42, row: 6, reward: 'coin' },
+    { col: 46, row: 6, reward: 'coin' },
+  ].map(q => ({
+    x: q.col * T, y: H - q.row * T,
+    w: T, h: T,
+    hit: false, reward: q.reward,
+    bounce: 0,
+  }));
+}
+
+function makeCoinItems() {
+  return [
+    [6,4],[9,4],[11,4],[17,4],[18,4],
+    [23,3],[25,3],[28,4],[29,4],
+    [32,3],[36,4],[38,4],[41,3],[45,4],[46,4],[49,3],[50,3],
+  ].map(([c, r]) => ({
+    x: c * T + T / 2,
+    y: H - r * T,
+    collected: false,
+    anim: Math.random() * Math.PI * 2,
+  }));
+}
+
+function makeEnemies() {
+  return [
+    350, 520, 720, 920, 1100, 1300, 1500, 1700,
+  ].map(ex => ({
+    x: ex, y: H - T * 3,
+    vx: -1.2, vy: 0,
+    w: T, h: T,
+    onGround: false,
+    dead: false, deadTimer: 0,
+  }));
+}
+
+function startGame() {
+  document.getElementById('overlay').style.display = 'none';
+  document.getElementById('finalScore').style.display = 'none';
+
+  G = {
+    score: 0,
+    coinCount: 0,
+    lives: 3,
+    camX: 0,
+    tiles: makeLevel(),
+    qblocks: makeQBlocks(),
+    coinItems: makeCoinItems(),
+    enemies: makeEnemies(),
+    particles: [],
+    mario: makeMario(),
+  };
+
+  phase = 'playing';
+  updateHUD();
+}
+
+function makeMario() {
+  return {
+    x: 80, y: H - T * 4,
+    vx: 0, vy: 0,
+    w: T * 0.72, h: T,
+    onGround: false,
+    facing: 1,
+    frame: 0, frameTick: 0,
+    jumpHeld: false,
+    dead: false, deadTimer: 0,
+    invincible: 0,
+  };
+}
+
+// ===== PHYSICS =====
+const GRAVITY = 0.55;
+const JUMP_VY = -12;
+const WALK_SPD = 3.5;
+
+function overlap(ax, ay, aw, ah, bx, by, bw, bh) {
+  return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+}
+
+function collideWithSolids(ent, solidList) {
+  ent.onGround = false;
+
+  // Vertical
+  ent.y += ent.vy;
+  for (const s of solidList) {
+    const sy = (s.bounce != null) ? s.y - s.bounce * 5 : s.y;
+    if (!overlap(ent.x, ent.y, ent.w, ent.h, s.x, sy, s.w, s.h)) continue;
+    if (ent.vy >= 0) {
+      ent.y = sy - ent.h;
+      ent.vy = 0;
+      ent.onGround = true;
+    } else {
+      ent.y = sy + s.h;
+      if (ent === G.mario && s.bounce != null && !s.hit) triggerQBlock(s, ent);
+      ent.vy = 0;
+    }
+  }
+
+  // Horizontal
+  ent.x += ent.vx;
+  for (const s of solidList) {
+    const sy = (s.bounce != null) ? s.y - s.bounce * 5 : s.y;
+    if (!overlap(ent.x, ent.y, ent.w, ent.h, s.x, sy, s.w, s.h)) continue;
+    if (ent.vx > 0) { ent.x = s.x - ent.w; }
+    else             { ent.x = s.x + s.w; }
+    ent.vx *= -1;
+  }
+}
+
+function triggerQBlock(q, mario) {
+  q.hit = true;
+  q.bounce = 1;
+  G.score += 200;
+  G.coinCount++;
+  addParticle(q.x + q.w / 2, q.y, 'coin');
+  updateHUD();
+}
+
+// ===== PARTICLES =====
+function addParticle(x, y, type, extra) {
+  if (type === 'coin') {
+    G.particles.push({ x, y, vx: 0, vy: -6, life: 45, maxLife: 45, type: 'coin' });
+  } else if (type === 'stomp') {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      G.particles.push({ x, y, vx: Math.cos(a) * 2.5, vy: Math.sin(a) * 2.5 - 1, life: 28, maxLife: 28, type: 'spark' });
+    }
+  } else if (type === 'text') {
+    G.particles.push({ x, y, vx: 0, vy: -1.2, life: 55, maxLife: 55, type: 'text', text: extra });
+  }
+}
+
+// ===== UPDATE =====
+function update() {
+  if (phase !== 'playing') return;
+  const m = G.mario;
+
+  // Bounce decay on qblocks
+  for (const q of G.qblocks) {
+    if (q.bounce > 0) { q.bounce -= 0.15; if (q.bounce < 0) q.bounce = 0; }
+  }
+
+  if (m.dead) {
+    m.deadTimer--;
+    m.vy += GRAVITY;
+    m.y += m.vy;
+    if (m.deadTimer <= 0) respawn();
+    return;
+  }
+
+  if (m.invincible > 0) m.invincible--;
+
+  // Controls
+  const left  = keys['ArrowLeft']  || keys['KeyA'];
+  const right = keys['ArrowRight'] || keys['KeyD'];
+  const jump  = keys['Space'] || keys['ArrowUp'] || keys['KeyW'];
+
+  if (left)       { m.vx = Math.max(m.vx - 0.6, -WALK_SPD); m.facing = -1; }
+  else if (right) { m.vx = Math.min(m.vx + 0.6,  WALK_SPD); m.facing =  1; }
+  else            { m.vx *= 0.75; if (Math.abs(m.vx) < 0.1) m.vx = 0; }
+
+  if (jump && m.onGround && !m.jumpHeld) { m.vy = JUMP_VY; m.jumpHeld = true; }
+  if (!jump) m.jumpHeld = false;
+
+  m.vy = Math.min(m.vy + GRAVITY, 14);
+
+  const solids = [...G.tiles, ...G.qblocks];
+  collideWithSolids(m, solids);
+
+  // Camera
+  const target = m.x - W * 0.35;
+  G.camX += (target - G.camX) * 0.12;
+  if (G.camX < 0) G.camX = 0;
+
+  // Fall out
+  if (m.y > H + 60) dieMario();
+
+  // Walk animation
+  m.frameTick++;
+  if (m.frameTick > 7) { m.frame = (m.frame + 1) % 3; m.frameTick = 0; }
+
+  // Enemies
+  for (const e of G.enemies) {
+    if (e.dead) { e.deadTimer--; continue; }
+    e.vy = Math.min(e.vy + GRAVITY, 14);
+    collideWithSolids(e, G.tiles);
+    if (e.vx === 0) e.vx = -1.2;
+    if (e.y > H + 60) { e.dead = true; continue; }
+
+    // vs Mario
+    if (m.invincible > 0) continue;
+    if (!overlap(m.x, m.y, m.w, m.h, e.x, e.y, e.w, e.h)) continue;
+    if (m.vy > 0 && m.y + m.h < e.y + e.h * 0.6) {
+      // Stomp
+      e.dead = true; e.deadTimer = 40;
+      m.vy = -8;
+      G.score += 100;
+      addParticle(e.x + e.w / 2, e.y, 'stomp');
+      addParticle(e.x + e.w / 2, e.y - 12, 'text', '+100');
+      updateHUD();
+    } else {
+      dieMario();
+    }
+  }
+
+  // Coin items
+  for (const c of G.coinItems) {
+    if (c.collected) continue;
+    c.anim += 0.08;
+    if (!overlap(m.x, m.y, m.w, m.h, c.x - 10, c.y - 10, 20, 20)) continue;
+    c.collected = true;
+    G.score += 200;
+    G.coinCount++;
+    addParticle(c.x, c.y, 'text', '+200');
+    updateHUD();
+  }
+
+  // Particles
+  for (let i = G.particles.length - 1; i >= 0; i--) {
+    const p = G.particles[i];
+    p.x += p.vx; p.y += p.vy; p.vy += 0.18; p.life--;
+    if (p.life <= 0) G.particles.splice(i, 1);
+  }
+}
+
+function dieMario() {
+  const m = G.mario;
+  if (m.invincible > 0 || m.dead) return;
+  m.dead = true;
+  m.deadTimer = 90;
+  m.vy = -13;
+  m.vx = 0;
+}
+
+function respawn() {
+  G.lives--;
+  updateHUD();
+  if (G.lives <= 0) {
+    phase = 'gameover';
+    showOverlay(true);
+  } else {
+    G.mario = makeMario();
+    G.mario.invincible = 90;
+    G.camX = 0;
+  }
+}
+
+// ===== DRAW =====
+function draw() {
+  // Always draw something on canvas
+  if (phase === 'title') {
+    ctx.fillStyle = '#5c94fc';
+    ctx.fillRect(0, 0, W, H);
+    drawTitleScreen();
+    return;
+  }
+  if (!G) return;
+
+  const cam = Math.floor(G.camX);
+
+  // Sky
+  ctx.fillStyle = '#5c94fc';
+  ctx.fillRect(0, 0, W, H);
+
+  // Clouds
+  drawClouds(cam);
+
+  ctx.save();
+  ctx.translate(-cam, 0);
+
+  // Tiles
+  for (const t of G.tiles) {
+    if (t.x - cam > W + T || t.x - cam < -T) continue;
+    drawTile(t.x, t.y, t.kind);
+  }
+
+  // QBlocks
+  for (const q of G.qblocks) {
+    const qy = q.y - q.bounce * 5;
+    drawQBlock(q.x, qy, q.hit);
+  }
+
+  // Coin items
+  for (const c of G.coinItems) {
+    if (c.collected) continue;
+    if (c.x - cam < -T || c.x - cam > W + T) continue;
+    const bob = Math.sin(c.anim) * 3;
+    drawCoin(c.x, c.y + bob);
+  }
+
+  // Enemies
+  for (const e of G.enemies) {
+    if (e.x - cam < -T * 2 || e.x - cam > W + T * 2) continue;
+    if (e.dead) {
+      if (e.deadTimer > 0) drawGoombaFlat(e.x, e.y + e.h - 10);
+    } else {
+      drawGoomba(e.x, e.y);
+    }
+  }
+
+  // Mario
+  const m = G.mario;
+  if (!m.dead && (m.invincible === 0 || Math.floor(m.invincible / 4) % 2 === 0)) {
+    drawMario(m.x, m.y, m.facing, m.onGround, m.vx, m.vy, m.frame);
+  }
+
+  // Particles
+  for (const p of G.particles) {
+    if (p.type === 'coin') {
+      ctx.fillStyle = `rgba(252,204,68,${p.life / p.maxLife})`;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, 7, 8, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (p.type === 'spark') {
+      const a = p.life / p.maxLife;
+      ctx.fillStyle = `rgba(252,204,68,${a})`;
+      ctx.fillRect(p.x - 3, p.y - 3, 6, 6);
+    } else if (p.type === 'text') {
+      const a = p.life / p.maxLife;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 15px Courier New';
+      ctx.textAlign = 'center';
+      ctx.fillText(p.text, p.x, p.y);
+      ctx.textAlign = 'left';
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  ctx.restore();
+
+  // Dead overlay tint
+  if (m.dead) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function drawTitleScreen() {
+  // Mario silhouette
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 56px Courier New';
+  ctx.textAlign = 'center';
+  ctx.fillText('MARIO', W / 2, H / 2 - 20);
+  ctx.font = '18px Courier New';
+  ctx.fillStyle = '#ccc';
+  ctx.fillText('スタートボタンを押してください', W / 2, H / 2 + 20);
+  ctx.textAlign = 'left';
+}
+
+function drawClouds(cam) {
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  const cps = [50, 280, 520, 780, 1050, 1320, 1580];
+  for (const cx of cps) {
+    const dx = cx - cam * 0.4; // parallax
+    if (dx < -120 || dx > W + 120) continue;
+    cloud(dx, 55);
+    cloud(dx + 300, 90);
+  }
+}
+
+function cloud(x, y) {
+  ctx.fillStyle = '#fff';
+  ctx.beginPath();
+  ctx.arc(x + 25, y + 18, 18, 0, Math.PI * 2);
+  ctx.arc(x + 48, y + 12, 22, 0, Math.PI * 2);
+  ctx.arc(x + 72, y + 18, 18, 0, Math.PI * 2);
+  ctx.rect(x + 7, y + 18, 84, 20);
+  ctx.fill();
+}
+
+function drawTile(x, y, kind) {
+  if (kind === 'ground') {
+    // Top green strip
+    ctx.fillStyle = '#4a8c26';
+    ctx.fillRect(x, y, T, 5);
+    // Brown body
+    ctx.fillStyle = '#8B5E3C';
+    ctx.fillRect(x, y + 5, T, T - 5);
+    // Border
+    ctx.strokeStyle = '#5a3a20';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, T - 1, T - 1);
+  } else if (kind === 'brick') {
+    ctx.fillStyle = '#c84020';
+    ctx.fillRect(x, y, T, T);
+    // Mortar lines
+    ctx.fillStyle = '#8a2c10';
+    ctx.fillRect(x, y + 1, T, 3);
+    ctx.fillRect(x, y + T / 2 + 1, T, 3);
+    ctx.fillRect(x + T / 2, y + 4, 2, T / 2 - 4);
+    ctx.fillRect(x + 1, y + T / 2 + 4, T / 2 - 1, T / 2 - 4);
+    ctx.strokeStyle = '#7a2010';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, T - 1, T - 1);
+  }
+}
+
+function drawQBlock(x, y, hit) {
+  if (hit) {
+    ctx.fillStyle = '#888';
+    ctx.fillRect(x, y, T, T);
+    ctx.fillStyle = '#666';
+    ctx.fillRect(x + 2, y + 2, T - 4, T - 4);
+  } else {
+    ctx.fillStyle = '#fca044';
+    ctx.fillRect(x, y, T, T);
+    ctx.fillStyle = '#fc8000';
+    ctx.fillRect(x + 2, y + 2, T - 4, T - 4);
+    // ?
+    ctx.fillStyle = '#fff';
+    ctx.font = `bold ${T - 6}px Courier New`;
+    ctx.textAlign = 'center';
+    ctx.fillText('?', x + T / 2, y + T - 5);
+    ctx.textAlign = 'left';
+  }
+  ctx.strokeStyle = '#80400a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x + 0.5, y + 0.5, T - 1, T - 1);
+}
+
+function drawCoin(x, y) {
+  // Gold coin
+  ctx.fillStyle = '#fccc44';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 8, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#e0aa20';
+  ctx.beginPath();
+  ctx.ellipse(x, y, 5, 7, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,200,0.7)';
+  ctx.beginPath();
+  ctx.ellipse(x - 2, y - 2, 2, 3, -0.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawGoomba(x, y) {
+  const S = T / 16;
+  // Feet
+  ctx.fillStyle = '#222';
+  ctx.fillRect(x + S, y + T - S * 5, S * 5, S * 5);
+  ctx.fillRect(x + T - S * 6, y + T - S * 5, S * 5, S * 5);
+  // Body
+  ctx.fillStyle = '#c84010';
+  ctx.beginPath();
+  ctx.arc(x + T / 2, y + T * 0.55, T * 0.42, 0, Math.PI * 2);
+  ctx.fill();
+  // Head
+  ctx.fillStyle = '#a03000';
+  ctx.beginPath();
+  ctx.arc(x + T / 2, y + T * 0.35, T * 0.36, 0, Math.PI * 2);
+  ctx.fill();
+  // Eyes
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + S * 3, y + S * 3, S * 4, S * 4);
+  ctx.fillRect(x + T - S * 7, y + S * 3, S * 4, S * 4);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(x + S * 5, y + S * 4, S * 2, S * 3);
+  ctx.fillRect(x + T - S * 7, y + S * 4, S * 2, S * 3);
+  // Eyebrows (angry)
+  ctx.fillStyle = '#222';
+  ctx.save();
+  ctx.translate(x + S * 3, y + S * 3);
+  ctx.rotate(-0.3);
+  ctx.fillRect(0, 0, S * 5, S);
+  ctx.restore();
+  ctx.save();
+  ctx.translate(x + T - S * 7, y + S * 3);
+  ctx.rotate(0.3);
+  ctx.fillRect(0, 0, S * 5, S);
+  ctx.restore();
+}
+
+function drawGoombaFlat(x, y) {
+  ctx.fillStyle = '#c84010';
+  ctx.fillRect(x + 2, y, T - 4, 8);
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + 4, y, 5, 5);
+  ctx.fillRect(x + T - 9, y, 5, 5);
+  ctx.fillStyle = '#000';
+  ctx.fillRect(x + 7, y + 1, 2, 3);
+  ctx.fillRect(x + T - 9, y + 1, 2, 3);
+}
+
+function drawMario(x, y, facing, onGround, vx, vy, frame) {
+  const S = T / 16;
+  ctx.save();
+  if (facing === -1) {
+    ctx.translate(x + T * 0.72, y);
+    ctx.scale(-1, 1);
+    x = 0; y = 0;
+  } else {
+    ctx.translate(x, y);
+    x = 0; y = 0;
+  }
+
+  const inAir = vy !== 0 || !onGround;
+  const moving = Math.abs(vx) > 0.3;
+
+  // Hat (red)
+  ctx.fillStyle = '#e52222';
+  ctx.fillRect(x + S * 2, y, S * 9, S * 4);
+  ctx.fillRect(x, y + S * 4, S * 13, S * 2);
+
+  // Hair / face (skin)
+  ctx.fillStyle = '#fca044';
+  ctx.fillRect(x + S, y + S * 6, S * 11, S * 6);
+
+  // Mustache (brown)
+  ctx.fillStyle = '#a06020';
+  ctx.fillRect(x + S * 2, y + S * 9, S * 9, S * 2);
+  ctx.fillRect(x + S * 2, y + S * 11, S * 4, S * 2);
+  ctx.fillRect(x + S * 7, y + S * 11, S * 4, S * 2);
+
+  // Eye
+  ctx.fillStyle = '#222';
+  ctx.fillRect(x + S * 8, y + S * 7, S * 2, S * 2);
+
+  // Overalls (blue)
+  ctx.fillStyle = '#4040e0';
+  ctx.fillRect(x + S * 2, y + S * 12, S * 9, S * 4);
+
+  // Shirt buttons
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + S * 4, y + S * 12, S, S);
+  ctx.fillRect(x + S * 8, y + S * 12, S, S);
+
+  // Arms
+  ctx.fillStyle = '#fca044';
+  if (inAir) {
+    // Arms up
+    ctx.fillRect(x - S, y + S * 9, S * 2, S * 5);
+    ctx.fillRect(x + S * 12, y + S * 9, S * 2, S * 5);
+  } else {
+    // Arms down or swinging
+    const swing = moving ? (frame === 1 ? S * 2 : 0) : 0;
+    ctx.fillRect(x - S, y + S * 13 - swing, S * 2, S * 5);
+    ctx.fillRect(x + S * 12, y + S * 13 + swing, S * 2, S * 5);
+  }
+
+  // Legs
+  ctx.fillStyle = '#4040e0';
+  if (inAir) {
+    ctx.fillRect(x + S * 2, y + S * 16, S * 4, S * 3);
+    ctx.fillRect(x + S * 7, y + S * 16, S * 4, S * 3);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x + S, y + S * 18, S * 5, S * 3);
+    ctx.fillRect(x + S * 7, y + S * 18, S * 5, S * 3);
+  } else if (frame === 0) {
+    ctx.fillRect(x + S * 2, y + S * 16, S * 4, S * 4);
+    ctx.fillRect(x + S * 7, y + S * 16, S * 4, S * 4);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x + S, y + S * 19, S * 5, S * 2);
+    ctx.fillRect(x + S * 7, y + S * 19, S * 5, S * 2);
+  } else if (frame === 1) {
+    ctx.fillRect(x + S, y + S * 15, S * 4, S * 5);
+    ctx.fillRect(x + S * 8, y + S * 16, S * 4, S * 4);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x, y + S * 19, S * 5, S * 2);
+    ctx.fillRect(x + S * 8, y + S * 19, S * 5, S * 2);
+  } else {
+    ctx.fillRect(x + S * 3, y + S * 15, S * 4, S * 5);
+    ctx.fillRect(x + S * 7, y + S * 16, S * 4, S * 4);
+    ctx.fillStyle = '#222';
+    ctx.fillRect(x + S * 2, y + S * 19, S * 5, S * 2);
+    ctx.fillRect(x + S * 7, y + S * 19, S * 5, S * 2);
+  }
+
+  ctx.restore();
+}
+
+// ===== HUD =====
+function updateHUD() {
+  if (!G) return;
+  document.getElementById('hScore').textContent = String(G.score).padStart(6, '0');
+  document.getElementById('hCoins').textContent = String(G.coinCount).padStart(2, '0');
+  document.getElementById('hLives').textContent = G.lives;
+}
+
+// ===== OVERLAY =====
+function showOverlay(isGameOver) {
+  const ol = document.getElementById('overlay');
+  ol.querySelector('h1').textContent = isGameOver ? 'GAME OVER' : 'MARIO';
+  const fs = document.getElementById('finalScore');
+  if (isGameOver) {
+    fs.textContent = 'SCORE: ' + String(G.score).padStart(6, '0');
+    fs.style.display = 'block';
+    ol.querySelector('.sub').textContent = '';
+  } else {
+    fs.style.display = 'none';
+  }
+  document.getElementById('startBtn').textContent = isGameOver ? 'もう一度！' : 'スタート！';
+  ol.style.display = 'flex';
+}
+
+// ===== GAME LOOP =====
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// ===== INIT =====
+document.getElementById('startBtn').addEventListener('click', startGame);
+
+// Start loop immediately (draws title screen before start)
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
