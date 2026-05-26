@@ -1,4 +1,4 @@
-import { Search, LayoutGrid, List, ChevronDown } from 'lucide-react'
+import { Search, LayoutGrid, List, ChevronDown, Gamepad2 } from 'lucide-react'
 import type { AppState } from '../types'
 
 interface Props {
@@ -10,6 +10,7 @@ interface Props {
   onSortChange: (s: AppState['sortBy']) => void
   onViewChange: (v: AppState['viewMode']) => void
   onSearchFocus: () => void
+  onHockey?: () => void
 }
 
 const SORT_OPTIONS: { value: AppState['sortBy']; label: string }[] = [
@@ -28,6 +29,7 @@ export function Toolbar({
   onSortChange,
   onViewChange,
   onSearchFocus,
+  onHockey,
 }: Props) {
   return (
     <div className="flex items-center gap-3 px-6 py-3.5 border-b border-[#1e1e28]">
@@ -81,6 +83,17 @@ export function Toolbar({
           <List size={14} />
         </button>
       </div>
+
+      {/* Air Hockey */}
+      {onHockey && (
+        <button
+          onClick={onHockey}
+          className="p-2 rounded-xl bg-[#1e1e28] border border-[#2e2e3d] text-[#6b6b85] hover:text-[#7c6aff] hover:border-[#7c6aff]/40 transition-colors"
+          title="エアホッケー"
+        >
+          <Gamepad2 size={14} />
+        </button>
+      )}
     </div>
   )
 }

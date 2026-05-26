@@ -6,6 +6,7 @@ import { PromptCard } from './components/PromptCard'
 import { PromptEditor } from './components/PromptEditor'
 import { UsePromptModal } from './components/UsePromptModal'
 import { SearchOverlay } from './components/SearchOverlay'
+import { AirHockey } from './components/AirHockey'
 import type { Prompt } from './types'
 import { Plus, Sparkles } from 'lucide-react'
 
@@ -13,6 +14,7 @@ type Modal =
   | { type: 'editor'; prompt: Prompt | null }
   | { type: 'use'; prompt: Prompt }
   | { type: 'search' }
+  | { type: 'hockey' }
   | null
 
 export default function App() {
@@ -94,6 +96,7 @@ export default function App() {
           onSortChange={store.setSortBy}
           onViewChange={store.setViewMode}
           onSearchFocus={() => setModal({ type: 'search' })}
+          onHockey={() => setModal({ type: 'hockey' })}
         />
 
         <div className="flex-1 overflow-y-auto p-6">
@@ -162,6 +165,10 @@ export default function App() {
           onUse={p => { closeModal(); openUse(p) }}
           onClose={closeModal}
         />
+      )}
+
+      {modal?.type === 'hockey' && (
+        <AirHockey onClose={closeModal} />
       )}
     </div>
   )
